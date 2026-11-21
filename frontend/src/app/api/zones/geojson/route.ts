@@ -3,6 +3,11 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { promises as fs } from "fs";
 import path from "path";
 
+// Cache zone geometries in memory (they rarely change)
+// Key: municipality_id, Value: { data: geojson, timestamp: Date }
+const zoneGeometryCache = new Map<string, { data: unknown; timestamp: number }>();
+const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour cache TTL
+
 interface ZoneRow {
   omi_zone_id: string;
   zone_code: string;
@@ -28,18 +33,27 @@ async function getZoneValueChange(
   zoneIds: string[],
   municipalityId: string,
   segment: string,
-  changeYears: number
+  changeYears: number,
+  currentPeriodId?: string
 ): Promise<{ valuesByZoneCode: Map<string, number | null>; source: string }> {
   // First, try to get pre-calculated zone-level change from the latest period
   // The aggregation SQL pre-computes value_pct_change_1s (6mo) and value_pct_change_2s (1yr)
   if (changeYears === 1) {
-    const { data: zoneData } = await supabase
+    // Build query - use current period if known for efficiency
+    let query = supabase
       .schema("mart")
       .from("omi_zone_values_semester")
       .select("omi_zone_id, value_pct_change_2s")
       .in("omi_zone_id", zoneIds)
-      .eq("property_segment", segment)
-      .order("period_id", { ascending: false });
+      .eq("property_segment", segment);
+
+    if (currentPeriodId) {
+      query = query.eq("period_id", currentPeriodId);
+    } else {
+      query = query.order("period_id", { ascending: false });
+    }
+
+    const { data: zoneData } = await query;
 
     if (zoneData && zoneData.length > 0) {
       // Get the most recent value for each zone
@@ -400,10 +414,32 @@ export async function GET(request: Request) {
   const supabase = createSupabaseServerClient();
 
   // First, try to get zones with real geometry from database
-  const { data: geojsonData } = await supabase.rpc(
-    "get_omi_zones_geojson",
-    { p_municipality_id: municipalityId }
-  );
+  // Use cache to avoid expensive ST_SimplifyPreserveTopology calls on every request
+  const cacheKey = municipalityId;
+  const cached = zoneGeometryCache.get(cacheKey);
+  const now = Date.now();
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let geojsonData: any;
+
+  if (cached && (now - cached.timestamp) < CACHE_TTL_MS) {
+    // Deep clone to avoid mutation issues
+    geojsonData = JSON.parse(JSON.stringify(cached.data)) as typeof geojsonData;
+  } else {
+    const { data: fetchedData } = await supabase.rpc(
+      "get_omi_zones_geojson",
+      { p_municipality_id: municipalityId }
+    );
+    geojsonData = fetchedData;
+
+    // Cache the raw geometry data (before adding values)
+    if (geojsonData?.features?.length > 0) {
+      zoneGeometryCache.set(cacheKey, {
+        data: JSON.parse(JSON.stringify(geojsonData)),
+        timestamp: now,
+      });
+    }
+  }
 
   if (geojsonData?.features?.length > 0 &&
       geojsonData.features.some((f: { geometry: unknown }) => f.geometry !== null)) {
@@ -425,10 +461,23 @@ export async function GET(request: Request) {
     // Query values using both ID formats - fetch all columns needed for metric calculations
     const allZoneIds = [...new Set([...zoneIds, ...istatZoneIds])];
 
+    // Get the current period ID to fetch only latest data (avoid loading all historical data)
+    const { data: latestPeriod } = await supabase
+      .schema("mart")
+      .from("omi_zone_values_semester")
+      .select("period_id")
+      .in("omi_zone_id", allZoneIds.slice(0, 5)) // Sample a few zone IDs
+      .eq("property_segment", segment)
+      .order("period_id", { ascending: false })
+      .limit(1)
+      .single();
+
+    const currentPeriodId = latestPeriod?.period_id;
+
     // Handle value_pct_change metric separately - needs historical comparison
     if (metric === "value_pct_change") {
       const { valuesByZoneCode, source: valueSource } = await getZoneValueChange(
-        supabase, allZoneIds, municipalityId, segment, changeYears
+        supabase, allZoneIds, municipalityId, segment, changeYears, currentPeriodId
       );
 
       for (const feature of geojsonData.features) {
@@ -464,13 +513,22 @@ export async function GET(request: Request) {
       });
     }
 
-    const { data: values } = await supabase
+    // Fetch zone values - use current period if available for efficiency
+    let valuesQuery = supabase
       .schema("mart")
       .from("omi_zone_values_semester")
       .select("omi_zone_id, value_mid_eur_sqm, value_min_eur_sqm, value_max_eur_sqm, rent_mid_eur_sqm_month")
       .in("omi_zone_id", allZoneIds)
-      .eq("property_segment", segment)
-      .order("period_id", { ascending: false });
+      .eq("property_segment", segment);
+
+    // Filter to current period if known (much faster than fetching all history)
+    if (currentPeriodId) {
+      valuesQuery = valuesQuery.eq("period_id", currentPeriodId);
+    } else {
+      valuesQuery = valuesQuery.order("period_id", { ascending: false });
+    }
+
+    const { data: values } = await valuesQuery;
 
     // Build a map from zone_code to metric value (to handle both ID formats)
     const valuesByZoneCode = new Map<string, number | null>();

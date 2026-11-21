@@ -354,26 +354,30 @@ export function ZoneLayer({ municipalityId, visible, metric = "value_mid_eur_sqm
       const props = feature.properties as ZoneProperties;
       const value = props.metric_value ?? props.value_mid_eur_sqm;
 
-      // Build tooltip content
+      // Build tooltip content - compact two-line layout
+      const typeLabel = props.zone_type ? getZoneTypeLabel(props.zone_type) : null;
+
+      // Line 1: Zone code with type (e.g., "R3 · Rural")
       let tooltipContent = `<strong>${props.zone_code}</strong>`;
-      if (props.zone_description) {
-        tooltipContent += `<br/>${props.zone_description}`;
+      if (typeLabel) {
+        tooltipContent += ` <span style="color: #8b9bb0; font-weight: 400">· ${typeLabel}</span>`;
       }
-      // Show metric value with proper formatting
+
+      // Line 2: Description (truncated if too long)
+      if (props.zone_description) {
+        const desc = props.zone_description;
+        const truncatedDesc = desc.length > 50 ? desc.substring(0, 47) + "..." : desc;
+        tooltipContent += `<br/><span style="color: #a0aab8; font-size: 0.8rem">${truncatedDesc}</span>`;
+      }
+
+      // Line 3: Value
       const formattedValue = formatMetricValue(value, metric);
       const valueColor = value != null ? "#4a90b5" : "#6b7a90";
 
-      // For value change with municipality fallback, show indicator
       if (metric === "value_pct_change" && valueSource === "municipality_fallback" && value != null) {
-        tooltipContent += `<br/><span style="color: ${valueColor}; font-weight: 600">Municipality avg: ${formattedValue}</span>`;
-        tooltipContent += `<br/><span style="color: #6b7a90; font-size: 0.7rem; font-style: italic">Zone-level data unavailable</span>`;
+        tooltipContent += `<br/><span style="color: ${valueColor}; font-weight: 600">${formattedValue}</span> <span style="color: #6b7a90; font-size: 0.7rem">(muni. avg)</span>`;
       } else {
         tooltipContent += `<br/><span style="color: ${valueColor}; font-weight: 600">${formattedValue}</span>`;
-      }
-
-      if (props.zone_type) {
-        const typeLabel = getZoneTypeLabel(props.zone_type);
-        tooltipContent += `<br/><span style="color: #6b7a90; font-size: 0.75rem">${typeLabel}</span>`;
       }
 
       layer.bindTooltip(tooltipContent, {
@@ -469,12 +473,13 @@ export function ZoneLayer({ municipalityId, visible, metric = "value_mid_eur_sqm
           );
           border: 1px solid rgba(196, 120, 92, 0.3);
           border-radius: 8px;
-          padding: 10px 14px;
+          padding: 8px 12px;
           font-family: "DM Sans", -apple-system, sans-serif;
           font-size: 0.85rem;
           color: #f0f2f5;
           box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-          line-height: 1.5;
+          line-height: 1.4;
+          max-width: 280px;
         }
 
         .zone-tooltip::before {
