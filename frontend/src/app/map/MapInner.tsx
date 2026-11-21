@@ -559,6 +559,16 @@ export function MapInner() {
     let cancelled = false;
 
     async function loadGeoJSON(): Promise<GeoJsonObject> {
+      // OPTIMIZATION: Use static file for full Italy view (instant load)
+      // Only hit the API when filtering by region/province
+      if (!filters.region && !filters.province) {
+        const staticRes = await fetch("/demo/municipalities.geojson");
+        if (staticRes.ok) {
+          return (await staticRes.json()) as GeoJsonObject;
+        }
+      }
+
+      // For filtered views, use the API to get just the relevant municipalities
       try {
         const params = new URLSearchParams({ simplified: "true" });
         if (filters.region) params.set("region", filters.region);
@@ -578,12 +588,24 @@ export function MapInner() {
           }
         }
       } catch (e) {
-        console.warn("Failed to load real geometries, falling back to demo:", e);
+        console.warn("Failed to load filtered geometries, falling back to static:", e);
       }
 
-      const demoRes = await fetch("/demo/municipalities.geojson");
-      if (!demoRes.ok) throw new Error("Failed to load demo geojson");
-      return (await demoRes.json()) as GeoJsonObject;
+      // Fallback to static file and filter client-side if needed
+      const staticRes = await fetch("/demo/municipalities.geojson");
+      if (!staticRes.ok) throw new Error("Failed to load static geojson");
+      const allData = (await staticRes.json()) as FeatureCollection;
+
+      // Client-side filtering for region/province
+      if (filters.region || filters.province) {
+        allData.features = allData.features.filter((f) => {
+          if (filters.province && f.properties?.province_code !== filters.province) return false;
+          if (filters.region && f.properties?.region_code !== filters.region) return false;
+          return true;
+        });
+      }
+
+      return allData;
     }
 
     async function load() {
