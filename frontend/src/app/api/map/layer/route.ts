@@ -319,11 +319,16 @@ export async function GET(request: Request) {
     const comparisonIndex = Math.min(semestersBack, allPeriods.length - 1);
     const comparisonPeriod = allPeriods[comparisonIndex];
 
-    // Fetch zone-level values and aggregate to municipality level
-    // The municipality_values_semester table has incorrect aggregations for some periods,
-    // so we calculate proper averages from the zone-level data (omi_zone_values_semester)
-    const fetchPeriodValues = async (periodId: string) => {
-      const rows: { omi_zone_id: string; value_mid_eur_sqm: number }[] = [];
+    // OPTIMIZATION: Use pre-computed value changes from municipality_values_semester
+    // For 1-year (2 semesters) change, use value_pct_change_2s column directly
+    // For longer periods, calculate from the two period values in a single query
+
+    let features: { municipalityId: string; value: number }[] = [];
+    let source = "";
+
+    if (changeYears === 1 && semestersBack === 2) {
+      // Fast path: use pre-computed 1-year change (value_pct_change_2s)
+      const allRows: { municipality_id: string; value_pct_change_2s: number }[] = [];
       const batchSize = 1000;
       let offset = 0;
       let hasMore = true;
@@ -331,17 +336,22 @@ export async function GET(request: Request) {
       while (hasMore) {
         const { data: batch, error } = await supabase
           .schema("mart")
-          .from("omi_zone_values_semester")
-          .select("omi_zone_id, value_mid_eur_sqm")
-          .eq("period_id", periodId)
+          .from("municipality_values_semester")
+          .select("municipality_id, value_pct_change_2s")
+          .eq("period_id", currentPeriod)
           .eq("property_segment", segment)
-          .not("value_mid_eur_sqm", "is", null)
+          .not("value_pct_change_2s", "is", null)
           .range(offset, offset + batchSize - 1);
 
-        if (error) throw error;
+        if (error) {
+          return NextResponse.json(
+            { metric, segment, changeYears, asOf: new Date().toISOString(), error: error.message, features: [] },
+            { status: 500 }
+          );
+        }
 
         if (batch && batch.length > 0) {
-          rows.push(...batch);
+          allRows.push(...batch);
           offset += batchSize;
           hasMore = batch.length === batchSize;
         } else {
@@ -349,52 +359,68 @@ export async function GET(request: Request) {
         }
       }
 
-      // Aggregate zones to municipality level (average of zone values)
-      const municipalityValues = new Map<string, { sum: number; count: number }>();
-      for (const row of rows) {
-        // omi_zone_id format is "municipality_id_zone_code"
-        const municipalityId = row.omi_zone_id.split("_")[0];
-        const current = municipalityValues.get(municipalityId) ?? { sum: 0, count: 0 };
-        current.sum += row.value_mid_eur_sqm;
-        current.count += 1;
-        municipalityValues.set(municipalityId, current);
+      features = allRows.map(r => ({
+        municipalityId: r.municipality_id,
+        value: r.value_pct_change_2s,
+      }));
+      source = "mart.municipality_values_semester (pre-computed)";
+    } else {
+      // For other periods, fetch values for both periods and calculate change
+      // This is still faster than zone-level aggregation as we use municipality-level data
+      const fetchMunicipalityValues = async (periodId: string) => {
+        const rows: { municipality_id: string; value_mid_eur_sqm: number }[] = [];
+        const batchSize = 1000;
+        let offset = 0;
+        let hasMore = true;
+
+        while (hasMore) {
+          const { data: batch, error } = await supabase
+            .schema("mart")
+            .from("municipality_values_semester")
+            .select("municipality_id, value_mid_eur_sqm")
+            .eq("period_id", periodId)
+            .eq("property_segment", segment)
+            .not("value_mid_eur_sqm", "is", null)
+            .range(offset, offset + batchSize - 1);
+
+          if (error) throw error;
+
+          if (batch && batch.length > 0) {
+            rows.push(...batch);
+            offset += batchSize;
+            hasMore = batch.length === batchSize;
+          } else {
+            hasMore = false;
+          }
+        }
+
+        return new Map(rows.map(r => [r.municipality_id, r.value_mid_eur_sqm]));
+      };
+
+      let currentValues: Map<string, number>;
+      let comparisonValues: Map<string, number>;
+
+      try {
+        [currentValues, comparisonValues] = await Promise.all([
+          fetchMunicipalityValues(currentPeriod),
+          fetchMunicipalityValues(comparisonPeriod),
+        ]);
+      } catch (err) {
+        return NextResponse.json(
+          { metric, segment, changeYears, asOf: new Date().toISOString(), error: String(err), features: [] },
+          { status: 500 }
+        );
       }
 
-      return Array.from(municipalityValues.entries()).map(([id, { sum, count }]) => ({
-        municipality_id: id,
-        value_mid_eur_sqm: sum / count,
-        zone_count: count,
-      }));
-    };
+      // Calculate percentage changes
+      for (const [municipalityId, currentValue] of currentValues) {
+        const pastValue = comparisonValues.get(municipalityId);
+        if (!pastValue || pastValue <= 0) continue;
 
-    let currentValues: { municipality_id: string; value_mid_eur_sqm: number; zone_count: number }[];
-    let comparisonValues: { municipality_id: string; value_mid_eur_sqm: number; zone_count: number }[];
-
-    try {
-      [currentValues, comparisonValues] = await Promise.all([
-        fetchPeriodValues(currentPeriod),
-        fetchPeriodValues(comparisonPeriod),
-      ]);
-    } catch (err) {
-      return NextResponse.json(
-        { metric, segment, changeYears, asOf: new Date().toISOString(), error: String(err), features: [] },
-        { status: 500 }
-      );
-    }
-
-    // Build maps for lookup
-    const currentMap = new Map(currentValues.map(r => [r.municipality_id, r]));
-    const comparisonMap = new Map(comparisonValues.map(r => [r.municipality_id, r]));
-
-    // Calculate percentage changes
-    // Only include municipalities that have data in both periods
-    const features: { municipalityId: string; value: number }[] = [];
-    for (const [municipalityId, current] of currentMap) {
-      const past = comparisonMap.get(municipalityId);
-      if (!past || past.value_mid_eur_sqm <= 0) continue;
-
-      const pctChange = ((current.value_mid_eur_sqm - past.value_mid_eur_sqm) / past.value_mid_eur_sqm) * 100;
-      features.push({ municipalityId, value: pctChange });
+        const pctChange = ((currentValue - pastValue) / pastValue) * 100;
+        features.push({ municipalityId, value: pctChange });
+      }
+      source = "mart.municipality_values_semester (calculated)";
     }
 
     return NextResponse.json({
@@ -405,7 +431,7 @@ export async function GET(request: Request) {
       currentPeriod,
       comparisonPeriod,
       asOf: currentPeriod,
-      source: "mart.omi_zone_values_semester (aggregated)",
+      source,
       features,
     }, {
       headers: { "Cache-Control": "public, max-age=300, stale-while-revalidate=3600" },
