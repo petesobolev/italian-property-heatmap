@@ -273,6 +273,8 @@ function MiniChart({
   height = 80,
   showAxes = false,
   formatValue,
+  currentValue,
+  showCurrentMarker = false,
 }: {
   data: number[];
   minData?: number[];
@@ -282,6 +284,8 @@ function MiniChart({
   height?: number;
   showAxes?: boolean;
   formatValue?: (v: number) => string;
+  currentValue?: number;
+  showCurrentMarker?: boolean;
 }) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
@@ -297,9 +301,10 @@ function MiniChart({
   const range = globalMax - globalMin || 1;
 
   // Adjust dimensions for axes (larger chart when showing axes)
-  const width = showAxes ? 420 : 100;
+  // Add extra right padding when showing current value marker
+  const width = showAxes ? (showCurrentMarker ? 480 : 420) : 100;
   const leftPadding = showAxes ? 60 : 10;
-  const rightPadding = 10;
+  const rightPadding = showCurrentMarker ? 70 : 10;
   const topPadding = 12;
   const bottomPadding = showAxes ? 22 : 10;
   const chartWidth = width - leftPadding - rightPadding;
@@ -410,6 +415,42 @@ function MiniChart({
       {/* Main line */}
       <path d={pathD} fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" />
 
+      {/* Current value reference line */}
+      {showCurrentMarker && currentValue != null && currentValue >= globalMin && currentValue <= globalMax && (
+        <g className="current-value-marker">
+          {/* Dashed horizontal line */}
+          <line
+            x1={leftPadding}
+            y1={valueToY(currentValue)}
+            x2={leftPadding + chartWidth}
+            y2={valueToY(currentValue)}
+            stroke="#4ade80"
+            strokeWidth="1.5"
+            strokeDasharray="6,4"
+            opacity="0.7"
+          />
+          {/* Label on right side */}
+          <rect
+            x={leftPadding + chartWidth + 4}
+            y={valueToY(currentValue) - 10}
+            width="52"
+            height="20"
+            rx="4"
+            fill="rgba(74, 222, 128, 0.15)"
+            stroke="rgba(74, 222, 128, 0.4)"
+            strokeWidth="1"
+          />
+          <text
+            x={leftPadding + chartWidth + 30}
+            y={valueToY(currentValue) + 4}
+            textAnchor="middle"
+            className="current-value-label"
+          >
+            Current
+          </text>
+        </g>
+      )}
+
       {/* Data points with hover interaction */}
       {data.map((value, i) => (
         <circle
@@ -506,6 +547,14 @@ function MiniChart({
           fill: #fff;
           font-weight: 600;
           font-family: inherit;
+        }
+        .current-value-label {
+          font-size: 9px;
+          fill: #4ade80;
+          font-weight: 500;
+          font-family: inherit;
+          text-transform: uppercase;
+          letter-spacing: 0.05em;
         }
       `}</style>
     </svg>
@@ -898,52 +947,40 @@ export default function MunicipalityDetailPage({
                 color="#c4785c"
                 height={180}
                 showAxes={true}
+                currentValue={currentValue ?? undefined}
+                showCurrentMarker={currentValue != null}
               />
             ) : (
               <span className="hero__chart-empty">No data</span>
             )}
+            {/* Integrated value metrics below chart */}
+            <div className="hero__chart-values">
+              <div className="hero__chart-value hero__chart-value--primary">
+                <span className="hero__chart-value-amount">
+                  {formatCurrency(currentValue)}<span className="hero__chart-value-unit">/m²</span>
+                </span>
+                {data.derived.priceTrend && (
+                  <span className={`hero__chart-trend hero__chart-trend--${data.derived.priceTrend}`}>
+                    {data.derived.priceTrend === "up" ? "↑" :
+                     data.derived.priceTrend === "down" ? "↓" : "→"}
+                  </span>
+                )}
+              </div>
+              {valueMin != null && valueMax != null && (
+                <div className="hero__chart-range">
+                  <span className="hero__chart-range-label">Range:</span>
+                  <span className="hero__chart-range-values">
+                    {formatCurrency(valueMin)} – {formatCurrency(valueMax)}
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
 
       {/* Main Content */}
       <main className="main">
-        {/* Property Values Section */}
-        <section className="section section--values">
-          <div className="section__header">
-            <h2 className="section__title">Property Values</h2>
-            <span className="section__subtitle">Residential market overview</span>
-          </div>
-          <div className="values-grid">
-            <div className="value-card value-card--primary">
-              <span className="value-card__label">Current Value</span>
-              <span className="value-card__value">
-                {formatCurrency(currentValue)}<span className="value-card__unit">/m²</span>
-              </span>
-              {data.derived.priceTrend && (
-                <span className={`value-card__trend value-card__trend--${data.derived.priceTrend}`}>
-                  {data.derived.priceTrend === "up" ? "↑ Increasing" :
-                   data.derived.priceTrend === "down" ? "↓ Decreasing" : "→ Stable"}
-                </span>
-              )}
-            </div>
-            <div className="value-card">
-              <span className="value-card__label">Value Range</span>
-              <span className="value-card__value">
-                {valueMin != null && valueMax != null
-                  ? `${formatCurrency(valueMin)} – ${formatCurrency(valueMax)}`
-                  : formatCurrency(data.derived.projectedValue)}
-                <span className="value-card__unit">/m²</span>
-              </span>
-              {f?.appreciationPct != null && (
-                <span className="value-card__sub">
-                  12M forecast: {formatPercent(f.appreciationPct)}
-                </span>
-              )}
-            </div>
-          </div>
-        </section>
-
         {/* Market Activity Section */}
         {(() => {
           // Determine transaction data source - prefer municipal, fallback to provincial
@@ -1651,6 +1688,64 @@ export default function MunicipalityDetailPage({
           color: #4a5568;
         }
 
+        .hero__chart-values {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 24px;
+          margin-top: 12px;
+          padding-top: 12px;
+          border-top: 1px solid rgba(255, 255, 255, 0.06);
+          width: 100%;
+        }
+
+        .hero__chart-value {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+
+        .hero__chart-value--primary .hero__chart-value-amount {
+          font-family: 'Cormorant Garamond', Georgia, serif;
+          font-size: 1.75rem;
+          font-weight: 600;
+          color: #f0f2f5;
+        }
+
+        .hero__chart-value-unit {
+          font-size: 0.85rem;
+          color: #8b9bb4;
+          margin-left: 2px;
+        }
+
+        .hero__chart-trend {
+          font-size: 1.25rem;
+          font-weight: 600;
+        }
+
+        .hero__chart-trend--up { color: #4ade80; }
+        .hero__chart-trend--down { color: #f87171; }
+        .hero__chart-trend--stable { color: #8b9bb4; }
+
+        .hero__chart-range {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 0.85rem;
+          color: #8b9bb4;
+        }
+
+        .hero__chart-range-label {
+          color: #6b7a90;
+          font-size: 0.7rem;
+          text-transform: uppercase;
+          letter-spacing: 0.05em;
+        }
+
+        .hero__chart-range-values {
+          color: #a0aab8;
+        }
+
         /* Main Content */
         .main {
           max-width: 1200px;
@@ -1693,62 +1788,7 @@ export default function MunicipalityDetailPage({
           vertical-align: middle;
         }
 
-        /* Values Grid */
-        .values-grid {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-          gap: 20px;
-        }
-
-        .value-card {
-          padding: 24px;
-          background: linear-gradient(165deg, rgba(26, 29, 35, 0.8) 0%, rgba(22, 25, 32, 0.9) 100%);
-          border: 1px solid rgba(255, 255, 255, 0.06);
-          border-radius: 16px;
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-        }
-
-        .value-card--primary {
-          background: linear-gradient(165deg, rgba(196, 120, 92, 0.15) 0%, rgba(22, 25, 32, 0.9) 100%);
-          border-color: rgba(196, 120, 92, 0.2);
-        }
-
-        .value-card__label {
-          font-size: 0.75rem;
-          color: #6b7a90;
-          text-transform: uppercase;
-          letter-spacing: 0.08em;
-        }
-
-        .value-card__value {
-          font-family: 'Cormorant Garamond', Georgia, serif;
-          font-size: 2.25rem;
-          font-weight: 600;
-          color: #f0f2f5;
-        }
-
-        .value-card__unit {
-          font-size: 1rem;
-          color: #8b9bb4;
-          margin-left: 4px;
-        }
-
-        .value-card__trend {
-          font-size: 0.8rem;
-          font-weight: 500;
-        }
-
-        .value-card__trend--up { color: #4ade80; }
-        .value-card__trend--down { color: #f87171; }
-        .value-card__trend--stable { color: #8b9bb4; }
-
-        .value-card__sub {
-          font-size: 0.8rem;
-          color: #6b7a90;
-        }
-
+        /* Chart Cards */
         .chart-card {
           padding: 24px;
           background: rgba(22, 25, 32, 0.6);
