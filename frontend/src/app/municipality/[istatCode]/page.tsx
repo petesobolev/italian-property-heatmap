@@ -876,6 +876,10 @@ export default function MunicipalityDetailPage({
   const priceHistoryMax = completeHistoricalValues.map(v => v.valueMaxEurSqm ?? v.valueMidEurSqm as number);
   const priceHistoryLabels = completeHistoricalValues.map(v => v.periodId);
 
+  // Calculate the actual range displayed in the chart (for consistency with Y-axis)
+  const chartRangeMin = priceHistoryMin.length > 0 ? Math.min(...priceHistoryMin) : valueMin;
+  const chartRangeMax = priceHistoryMax.length > 0 ? Math.max(...priceHistoryMax) : valueMax;
+
   return (
     <div className="municipality-page">
       {/* Navigation */}
@@ -966,11 +970,11 @@ export default function MunicipalityDetailPage({
                   </span>
                 )}
               </div>
-              {valueMin != null && valueMax != null && (
+              {chartRangeMin != null && chartRangeMax != null && (
                 <div className="hero__chart-range">
                   <span className="hero__chart-range-label">Range:</span>
                   <span className="hero__chart-range-values">
-                    {formatCurrency(valueMin)} – {formatCurrency(valueMax)}
+                    {formatCurrency(chartRangeMin)} – {formatCurrency(chartRangeMax)}
                   </span>
                 </div>
               )}
