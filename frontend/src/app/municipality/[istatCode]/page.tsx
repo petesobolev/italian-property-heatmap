@@ -424,29 +424,19 @@ function MiniChart({
             y1={valueToY(currentValue)}
             x2={leftPadding + chartWidth}
             y2={valueToY(currentValue)}
-            stroke="#4ade80"
+            stroke="#e8c9a0"
             strokeWidth="1.5"
             strokeDasharray="6,4"
-            opacity="0.7"
+            opacity="0.9"
           />
-          {/* Label on right side */}
-          <rect
-            x={leftPadding + chartWidth + 4}
-            y={valueToY(currentValue) - 10}
-            width="52"
-            height="20"
-            rx="4"
-            fill="rgba(74, 222, 128, 0.15)"
-            stroke="rgba(74, 222, 128, 0.4)"
-            strokeWidth="1"
-          />
+          {/* Value label on right side */}
           <text
-            x={leftPadding + chartWidth + 30}
+            x={leftPadding + chartWidth + 8}
             y={valueToY(currentValue) + 4}
-            textAnchor="middle"
+            textAnchor="start"
             className="current-value-label"
           >
-            Current
+            {fmt(currentValue)}
           </text>
         </g>
       )}
@@ -549,12 +539,10 @@ function MiniChart({
           font-family: inherit;
         }
         .current-value-label {
-          font-size: 9px;
-          fill: #4ade80;
+          font-size: 10px;
+          fill: #e8c9a0;
           font-weight: 500;
           font-family: inherit;
-          text-transform: uppercase;
-          letter-spacing: 0.05em;
         }
       `}</style>
     </svg>
