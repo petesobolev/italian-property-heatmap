@@ -966,63 +966,49 @@ export function MapInner() {
       const id = feature?.properties?.municipality_id as string | undefined;
       const v = id ? valuesByMunicipality[id] : null;
 
-      if (filters.showFlatTaxEligible) {
-        const isEligible = isFlatTaxEligible(feature);
-        const eligibilityReason = id ? flatTaxEligibility[id] : undefined;
-
-        if (isEligible && eligibilityReason) {
-          // Check for combined earthquake zones first (sisma_2009+2016)
-          // Note: format is "sisma_2009+2016" not "sisma_2009+sisma_2016"
-          if (eligibilityReason.includes("sisma_2009") && (eligibilityReason.includes("+2016") || eligibilityReason.includes("sisma_2016"))) {
-            // Both Sisma 2009 AND 2016 - Red/Crimson
-            return {
-              color: "#dc2626",
-              weight: 2,
-              fillColor: "rgba(220, 38, 38, 0.5)",
-              fillOpacity: 0.7,
-            };
-          } else if (eligibilityReason.includes("sisma_2009")) {
-            // Sisma 2009 only - Purple/Violet
-            return {
-              color: "#a855f7",
-              weight: 2,
-              fillColor: "rgba(168, 85, 247, 0.5)",
-              fillOpacity: 0.7,
-            };
-          } else if (eligibilityReason.includes("sisma_2016")) {
-            // Sisma 2016 only - Yellow
-            return {
-              color: "#eab308",
-              weight: 2,
-              fillColor: "rgba(202, 138, 4, 0.5)",
-              fillOpacity: 0.7,
-            };
-          } else {
-            // Southern Italy only - Green
-            return {
-              color: "#22c55e",
-              weight: 2,
-              fillColor: "rgba(34, 197, 94, 0.4)",
-              fillOpacity: 0.7,
-            };
-          }
-        } else {
-          // Not eligible - Gray
-          return {
-            color: "rgba(255, 255, 255, 0.1)",
-            weight: 0.5,
-            fillColor: "rgba(100, 100, 100, 0.3)",
-            fillOpacity: 0.4,
-          };
-        }
-      }
-
-      return {
+      // Base style with metric-based fill color
+      const baseStyle = {
         color: "rgba(255, 255, 255, 0.2)",
         weight: 0.5,
         fillColor: colorFor(v),
         fillOpacity: 0.65,
       };
+
+      // When flat tax overlay is enabled, add colored border for eligible municipalities
+      if (filters.showFlatTaxEligible) {
+        const isEligible = isFlatTaxEligible(feature);
+        const eligibilityReason = id ? flatTaxEligibility[id] : undefined;
+
+        if (isEligible && eligibilityReason) {
+          // Determine border color based on eligibility type
+          let borderColor: string;
+          let borderWeight: number = 2.5;
+
+          if (eligibilityReason.includes("sisma_2009") && (eligibilityReason.includes("+2016") || eligibilityReason.includes("sisma_2016"))) {
+            // Both Sisma 2009 AND 2016 - Red/Crimson border
+            borderColor = "#dc2626";
+            borderWeight = 3;
+          } else if (eligibilityReason.includes("sisma_2009")) {
+            // Sisma 2009 only - Purple/Violet border
+            borderColor = "#a855f7";
+          } else if (eligibilityReason.includes("sisma_2016")) {
+            // Sisma 2016 only - Yellow/Gold border
+            borderColor = "#eab308";
+          } else {
+            // Southern Italy only - Green border
+            borderColor = "#22c55e";
+          }
+
+          return {
+            ...baseStyle,
+            color: borderColor,
+            weight: borderWeight,
+          };
+        }
+        // Non-eligible municipalities keep base style (no special border)
+      }
+
+      return baseStyle;
     },
     [valuesByMunicipality, colorFor, filters.showFlatTaxEligible, isFlatTaxEligible, flatTaxEligibility]
   );
