@@ -920,7 +920,7 @@ export default function MunicipalityDetailPage({
             <span className="hero__metric-value">
               {formatPercent(f?.appreciationPct)}
             </span>
-            <span className="hero__metric-label">12M Appreciation</span>
+            <span className="hero__metric-label">12M Price Forecast</span>
           </div>
           <div className="hero__metric" style={{ animationDelay: "200ms" }}>
             <span className="hero__metric-value">
