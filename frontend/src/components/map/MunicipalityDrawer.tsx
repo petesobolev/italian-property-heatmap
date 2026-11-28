@@ -19,6 +19,8 @@ export interface MunicipalityData {
   historicalValues?: Array<{
     periodId: string;
     valueMidEurSqm: number | null;
+    valueMinEurSqm?: number | null;
+    valueMaxEurSqm?: number | null;
     zonesWithData?: number | null;
   }>;
   // Forecasts
@@ -238,10 +240,14 @@ function StatCard({
 
 function Sparkline({
   data,
+  minData,
+  maxData,
   color = "#c4785c",
   height = 60,
 }: {
   data: number[];
+  minData?: number[];
+  maxData?: number[];
   color?: string;
   height?: number;
 }) {
@@ -249,19 +255,57 @@ function Sparkline({
 
   const width = 120;
   const padding = 4;
-  const max = Math.max(...data);
-  const min = Math.min(...data);
-  const range = max - min || 1;
 
-  const points = data.map((value, i) => {
-    const x = padding + (i / (data.length - 1)) * (width - padding * 2);
-    const y = padding + (height - padding * 2) - ((value - min) / range) * (height - padding * 2);
-    return `${x},${y}`;
-  });
+  // Calculate global min/max including envelope data for consistent scaling
+  const allValues = [...data];
+  if (minData) allValues.push(...minData.filter(v => v != null));
+  if (maxData) allValues.push(...maxData.filter(v => v != null));
 
+  const globalMax = Math.max(...allValues);
+  const globalMin = Math.min(...allValues);
+  const range = globalMax - globalMin || 1;
+
+  const valueToY = (value: number) => {
+    return padding + (height - padding * 2) - ((value - globalMin) / range) * (height - padding * 2);
+  };
+
+  const indexToX = (i: number) => {
+    return padding + (i / (data.length - 1)) * (width - padding * 2);
+  };
+
+  // Main line points
+  const points = data.map((value, i) => `${indexToX(i)},${valueToY(value)}`);
   const pathD = `M ${points.join(" L ")}`;
-  const areaD = `${pathD} L ${width - padding},${height - padding} L ${padding},${height - padding} Z`;
+
+  // Build envelope path if min/max data is available
+  let envelopeD = "";
+  if (minData && maxData && minData.length === data.length && maxData.length === data.length) {
+    // Upper boundary (max values, left to right)
+    const upperPoints: string[] = [];
+    for (let i = 0; i < data.length; i++) {
+      if (maxData[i] != null) {
+        upperPoints.push(`${indexToX(i)},${valueToY(maxData[i])}`);
+      }
+    }
+
+    // Lower boundary (min values, right to left for closed path)
+    const lowerPoints: string[] = [];
+    for (let i = data.length - 1; i >= 0; i--) {
+      if (minData[i] != null) {
+        lowerPoints.push(`${indexToX(i)},${valueToY(minData[i])}`);
+      }
+    }
+
+    if (upperPoints.length > 1 && lowerPoints.length > 1) {
+      envelopeD = `M ${upperPoints.join(" L ")} L ${lowerPoints.join(" L ")} Z`;
+    }
+  }
+
+  // Fallback: area under the line
+  const areaD = `${pathD} L ${indexToX(data.length - 1)},${height - padding} L ${indexToX(0)},${height - padding} Z`;
+
   const gradientId = `sparkline-${Math.random().toString(36).substr(2, 9)}`;
+  const envelopeGradientId = `envelope-${Math.random().toString(36).substr(2, 9)}`;
 
   return (
     <svg viewBox={`0 0 ${width} ${height}`} className="sparkline">
@@ -270,10 +314,29 @@ function Sparkline({
           <stop offset="0%" stopColor={color} stopOpacity="0.25" />
           <stop offset="100%" stopColor={color} stopOpacity="0" />
         </linearGradient>
+        <linearGradient id={envelopeGradientId} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor={color} stopOpacity="0.12" />
+          <stop offset="50%" stopColor={color} stopOpacity="0.08" />
+          <stop offset="100%" stopColor={color} stopOpacity="0.12" />
+        </linearGradient>
       </defs>
-      <path d={areaD} fill={`url(#${gradientId})`} />
+      {/* Envelope (min-max range) */}
+      {envelopeD && (
+        <path d={envelopeD} fill={`url(#${envelopeGradientId})`} />
+      )}
+      {/* Area under the average line (fallback if no envelope) */}
+      {!envelopeD && (
+        <path d={areaD} fill={`url(#${gradientId})`} />
+      )}
+      {/* Average line */}
       <path d={pathD} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
-      <circle cx={points[points.length - 1].split(",")[0]} cy={points[points.length - 1].split(",")[1]} r="3" fill={color} />
+      {/* Current value dot */}
+      <circle
+        cx={points[points.length - 1].split(",")[0]}
+        cy={points[points.length - 1].split(",")[1]}
+        r="3"
+        fill={color}
+      />
       <style jsx>{`
         .sparkline {
           width: 100%;
@@ -396,15 +459,19 @@ export function MunicipalityDrawer({
                       if (f > maxFreq || (f === maxFreq && z > expectedZones)) { expectedZones = z; maxFreq = f; }
                     }
                     const threshold = Math.floor(expectedZones * 0.9);
-                    const completeData = [...m.historicalValues]
+                    const filteredData = [...m.historicalValues]
                       .reverse()
-                      .filter(v => v.valueMidEurSqm != null && (expectedZones <= 1 || (v.zonesWithData ?? 0) >= threshold))
-                      .map(v => v.valueMidEurSqm as number);
+                      .filter(v => v.valueMidEurSqm != null && (expectedZones <= 1 || (v.zonesWithData ?? 0) >= threshold));
+                    const completeData = filteredData.map(v => v.valueMidEurSqm as number);
+                    const minData = filteredData.map(v => v.valueMinEurSqm ?? v.valueMidEurSqm as number);
+                    const maxData = filteredData.map(v => v.valueMaxEurSqm ?? v.valueMidEurSqm as number);
                     return completeData.length > 1 ? (
                       <div className="drawer__sparkline-card">
                         <span className="drawer__sparkline-label">Price History</span>
                         <Sparkline
                           data={completeData}
+                          minData={minData}
+                          maxData={maxData}
                           color="#c4785c"
                           height={56}
                         />
@@ -418,12 +485,13 @@ export function MunicipalityDrawer({
               <section className="drawer__section">
                 <h3 className="drawer__section-title">
                   <span className="drawer__section-icon">📈</span>
-                  12-Month Forecast
+                  Investment Metrics
                 </h3>
                 <div className="drawer__stats-grid">
                   <StatCard
-                    label="Appreciation"
+                    label="Price Forecast"
                     value={formatPercent(m.forecastAppreciationPct)}
+                    subValue="12-month prediction"
                     trend={
                       m.forecastAppreciationPct != null
                         ? m.forecastAppreciationPct > 0
@@ -438,7 +506,7 @@ export function MunicipalityDrawer({
                   <StatCard
                     label="Gross Yield"
                     value={formatYield(m.forecastGrossYieldPct)}
-                    subValue="annual rental"
+                    subValue="current annual"
                     icon="%"
                   />
                 </div>
