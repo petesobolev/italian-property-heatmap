@@ -1,0 +1,112 @@
+.beta-access {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+  padding: 1rem;
+}
+
+.beta-access__card {
+  background: rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  padding: 2.5rem;
+  max-width: 400px;
+  width: 100%;
+  text-align: center;
+}
+
+.beta-access__icon {
+  font-size: 3rem;
+  margin-bottom: 1rem;
+}
+
+.beta-access__title {
+  color: #fff;
+  font-size: 1.5rem;
+  font-weight: 600;
+  margin: 0 0 0.25rem 0;
+}
+
+.beta-access__subtitle {
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 0.875rem;
+  margin: 0 0 2rem 0;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.beta-access__form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.beta-access__label {
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 0.875rem;
+  text-align: left;
+}
+
+.beta-access__input {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  padding: 0.875rem 1rem;
+  color: #fff;
+  font-size: 1rem;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+.beta-access__input:focus {
+  outline: none;
+  border-color: #c4785c;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.beta-access__input::placeholder {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.beta-access__input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.beta-access__error {
+  color: #ff6b6b;
+  font-size: 0.875rem;
+  margin: 0;
+  text-align: left;
+}
+
+.beta-access__button {
+  background: linear-gradient(135deg, #c4785c 0%, #a85d42 100%);
+  border: none;
+  border-radius: 8px;
+  padding: 0.875rem 1.5rem;
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 0.2s, box-shadow 0.2s;
+  margin-top: 0.5rem;
+}
+
+.beta-access__button:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(196, 120, 92, 0.3);
+}
+
+.beta-access__button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.beta-access__footer {
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 0.75rem;
+  margin: 1.5rem 0 0 0;
+}
