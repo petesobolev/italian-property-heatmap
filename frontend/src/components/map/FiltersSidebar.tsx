@@ -268,7 +268,7 @@ export function FiltersSidebar({
             </svg>
           </div>
           <div>
-            <h2 className="filters-sidebar__title">Property Value Analysis</h2>
+            <h2 className="filters-sidebar__title">Italian Property Valuator</h2>
             <p className="filters-sidebar__subtitle">Configure your view</p>
           </div>
         </div>
