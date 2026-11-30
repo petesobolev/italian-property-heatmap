@@ -30,6 +30,12 @@ export function middleware(request: NextRequest) {
   const betaAccess = request.cookies.get("beta_access");
 
   if (betaAccess?.value === "granted") {
+    // Redirect root to map page
+    if (pathname === "/") {
+      const url = request.nextUrl.clone();
+      url.pathname = "/map";
+      return NextResponse.redirect(url);
+    }
     return NextResponse.next();
   }
 
