@@ -1019,7 +1019,7 @@ export function MapInner() {
     styleRef.current = style;
   }, [style]);
 
-  // Clean up tooltips when GeoJSON data changes to prevent ghost tooltips
+  // Clean up tooltips when GeoJSON data or metric changes to prevent ghost tooltips
   useEffect(() => {
     if (activeTooltipLayerRef.current) {
       activeTooltipLayerRef.current.closeTooltip();
@@ -1031,7 +1031,21 @@ export function MapInner() {
     } catch {
       // Ignore errors if no tooltip is open
     }
-  }, [geojson, valuesByMunicipality]);
+    // Additionally, iterate through all open tooltips on the map and close them
+    mapRef.current?.eachLayer((layer) => {
+      if (layer instanceof L.Tooltip) {
+        mapRef.current?.removeLayer(layer);
+      }
+      // Also close tooltips bound to layers
+      if ('closeTooltip' in layer && typeof layer.closeTooltip === 'function') {
+        try {
+          (layer as L.Layer).closeTooltip();
+        } catch {
+          // Ignore errors
+        }
+      }
+    });
+  }, [geojson, valuesByMunicipality, filters.metric, filters.valueChangePeriod]);
 
   // Zoom change handler
   const handleZoomChange = useCallback((zoom: number) => {
@@ -1369,6 +1383,7 @@ export function MapInner() {
           metric={filters.metric}
           valueChangePeriod={filters.valueChangePeriod}
           onZoneClick={handleZoneClick}
+          globalValueDomain={valueDomain}
         />
         {/* Labels layer on top of polygons for readability */}
         <TileLayer url={DARK_LABELS} pane="shadowPane" />
