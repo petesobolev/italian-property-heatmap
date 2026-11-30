@@ -338,11 +338,12 @@ export async function GET(request: Request, { params }: RouteParams) {
     v => v.value_mid_eur_sqm != null && (expectedZoneCount <= 1 || (v.zones_with_data ?? 0) >= zoneCountThreshold)
   ) ?? [];
 
-  // Get current values from historical data if forecast doesn't have them
+  // Get current values from historical data (always prefer actual data over forecast)
   // Use the latest period with complete zone data
   const latestHistorical = historicalValues?.[0];
   const latestCompleteHistorical = completeHistoricalValues[0];
-  const currentValue = latestForecast?.value_mid_eur_sqm ?? latestCompleteHistorical?.value_mid_eur_sqm ?? latestHistorical?.value_mid_eur_sqm ?? null;
+  // Always use historical data for current value - forecast value_mid_eur_sqm may be stale
+  const currentValue = latestCompleteHistorical?.value_mid_eur_sqm ?? latestHistorical?.value_mid_eur_sqm ?? null;
   const currentRent = latestHistorical?.rent_mid_eur_sqm_month ?? null;
 
   // Calculate gross yield from rent/value if not in forecast
