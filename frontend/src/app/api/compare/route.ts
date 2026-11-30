@@ -265,6 +265,16 @@ export async function GET(request: Request) {
     const history = historicalMap.get(id) ?? [];
     const demo = demographicsMap.get(id);
 
+    // Always use historical data for current value - forecast value_mid_eur_sqm may be stale
+    const latestHistorical = history[0];
+    const currentValue = latestHistorical?.valueMidEurSqm ?? null;
+    const currentRent = latestHistorical?.rentMidEurSqmMonth ?? null;
+
+    // Calculate gross yield from historical data if available
+    const calculatedGrossYield = currentRent && currentValue && currentValue > 0
+      ? (currentRent * 12 / currentValue) * 100
+      : null;
+
     return {
       id: info.id,
       name: info.name,
@@ -273,18 +283,18 @@ export async function GET(request: Request) {
       isCoastal: info.isCoastal,
       isMountain: info.isMountain,
       areaSqKm: info.areaSqKm,
-      forecast: forecast
-        ? {
-            date: forecast.forecast_date,
-            valueMidEurSqm: forecast.value_mid_eur_sqm,
-            appreciationPct: forecast.forecast_appreciation_pct,
-            grossYieldPct: forecast.forecast_gross_yield_pct,
-            opportunityScore: forecast.opportunity_score,
-            confidenceScore: forecast.confidence_score,
-            drivers: forecast.drivers,
-            risks: forecast.risks,
-          }
-        : null,
+      forecast: {
+        date: forecast?.forecast_date ?? latestHistorical?.periodId ?? null,
+        // Use historical value, not stale forecast value
+        valueMidEurSqm: currentValue,
+        appreciationPct: forecast?.forecast_appreciation_pct ?? null,
+        // Prefer calculated yield from historical data over stale forecast
+        grossYieldPct: calculatedGrossYield ?? forecast?.forecast_gross_yield_pct ?? null,
+        opportunityScore: forecast?.opportunity_score ?? null,
+        confidenceScore: forecast?.confidence_score ?? null,
+        drivers: forecast?.drivers ?? null,
+        risks: forecast?.risks ?? null,
+      },
       historicalValues: history.slice(0, 8),
       demographics: demo
         ? {
