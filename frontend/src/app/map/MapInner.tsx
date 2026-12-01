@@ -869,18 +869,24 @@ export function MapInner() {
 
     if (vals.length === 0) return { min: 0, max: 0 };
 
-    let min = vals[0];
-    let max = vals[vals.length - 1];
+    // Use percentile-based range to exclude outliers
+    // This prevents a single extreme value from stretching the entire color scale
+    const p5Index = Math.floor(vals.length * 0.05);
+    const p95Index = Math.min(Math.ceil(vals.length * 0.95), vals.length - 1);
+
+    let min = vals.length > 20 ? vals[p5Index] : vals[0];
+    let max = vals.length > 20 ? vals[p95Index] : vals[vals.length - 1];
 
     // For symmetric/diverging scales (like value change), center around zero
     // This ensures the neutral color (gray) is at exactly 0%
     const scale = COLOR_SCALES[filters.metric];
     if (scale.symmetric) {
       const absMax = Math.max(Math.abs(min), Math.abs(max));
-      // Round up to a nice number for cleaner legend
-      const niceMax = absMax <= 5 ? Math.ceil(absMax)
+      // Round up to a nice number for cleaner legend, but keep it tight
+      const niceMax = absMax <= 3 ? Math.ceil(absMax)
+        : absMax <= 5 ? Math.ceil(absMax)
         : absMax <= 10 ? Math.ceil(absMax / 2) * 2
-        : absMax <= 25 ? Math.ceil(absMax / 5) * 5
+        : absMax <= 20 ? Math.ceil(absMax / 5) * 5
         : Math.ceil(absMax / 10) * 10;
       min = -niceMax;
       max = niceMax;
