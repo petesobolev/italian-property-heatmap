@@ -38,8 +38,12 @@ export default function BetaAccessPage() {
   return (
     <div className="beta-access">
       <div className="beta-access__card">
-        <div className="beta-access__icon">🏠</div>
-        <h1 className="beta-access__title">Italian Property Heatmap</h1>
+        <img
+          src="/sst-logo.png"
+          alt="Super Savvy Travelers"
+          className="beta-access__logo"
+        />
+        <h1 className="beta-access__title">Italian Property Valuator</h1>
         <p className="beta-access__subtitle">Private Beta</p>
 
         <form onSubmit={handleSubmit} className="beta-access__form">
