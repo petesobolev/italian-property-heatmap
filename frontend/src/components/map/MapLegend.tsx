@@ -296,6 +296,23 @@ export function MapLegend({ metric, min, max, isLoading, showFlatTaxEligible }: 
           border-radius: 2px;
           background: rgba(100, 100, 100, 0.3);
         }
+
+        /* Mobile portrait mode - move legend higher to avoid browser bottom bar */
+        @media (max-width: 768px) and (orientation: portrait) {
+          .map-legend {
+            bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+            min-width: 240px;
+            padding: 10px 14px;
+          }
+
+          .map-legend__title {
+            font-size: 0.65rem;
+          }
+
+          .map-legend__labels {
+            font-size: 0.6rem;
+          }
+        }
       `}</style>
     </div>
   );
