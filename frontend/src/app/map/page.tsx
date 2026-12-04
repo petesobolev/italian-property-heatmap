@@ -78,19 +78,29 @@ export default function MapPage() {
 
       <style jsx>{`
         .map-page {
+          /* Use dvh for mobile browsers, with vh fallback */
           height: 100vh;
+          height: 100dvh;
           display: flex;
           flex-direction: column;
           background: #0d0f12;
           overflow: hidden;
+          /* Prevent iOS bounce/overscroll */
+          position: fixed;
+          inset: 0;
+          touch-action: none;
         }
 
         .map-nav {
           height: 56px;
+          min-height: 56px;
+          flex-shrink: 0;
           display: flex;
           align-items: center;
           justify-content: space-between;
           padding: 0 24px;
+          /* Add safe area padding for mobile notches */
+          padding-top: env(safe-area-inset-top, 0);
           background: linear-gradient(180deg,
             rgba(22, 25, 32, 0.98) 0%,
             rgba(13, 15, 18, 0.95) 100%
@@ -151,6 +161,34 @@ export default function MapPage() {
           flex: 1;
           position: relative;
           min-height: 0;
+          /* Re-enable touch for map panning */
+          touch-action: pan-x pan-y pinch-zoom;
+        }
+
+        /* Mobile portrait adjustments */
+        @media (max-width: 768px) and (orientation: portrait) {
+          .map-nav {
+            height: calc(48px + env(safe-area-inset-top, 0));
+            min-height: calc(48px + env(safe-area-inset-top, 0));
+            padding: 0 16px;
+            padding-top: env(safe-area-inset-top, 0);
+          }
+
+          .map-nav__logo-text {
+            font-size: 0.95rem;
+          }
+
+          .map-nav__link {
+            padding: 6px 10px;
+            font-size: 0.75rem;
+          }
+        }
+
+        /* Very small screens - hide logo text */
+        @media (max-width: 400px) {
+          .map-nav__logo-text {
+            display: none;
+          }
         }
       `}</style>
     </div>
