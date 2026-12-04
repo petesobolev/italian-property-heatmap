@@ -55,11 +55,8 @@ html {
   font-size: 16px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  /* Prevent overscroll bounce on iOS */
+  /* Prevent overscroll bounce at page boundaries */
   overscroll-behavior: none;
-  overflow: hidden;
-  height: 100%;
-  height: 100dvh;
 }
 
 body {
@@ -69,11 +66,8 @@ body {
   color: var(--color-text-primary);
   font-family: var(--font-body);
   line-height: 1.5;
-  /* Prevent overscroll bounce on iOS */
+  /* Prevent overscroll bounce at page boundaries */
   overscroll-behavior: none;
-  overflow: hidden;
-  height: 100%;
-  height: 100dvh;
 }
 
 /* Typography */
