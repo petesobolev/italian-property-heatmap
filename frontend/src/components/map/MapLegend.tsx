@@ -297,10 +297,10 @@ export function MapLegend({ metric, min, max, isLoading, showFlatTaxEligible }: 
           background: rgba(100, 100, 100, 0.3);
         }
 
-        /* Mobile portrait mode - move legend higher to avoid browser bottom bar */
+        /* Mobile portrait mode - align legend bottom with zoom control */
         @media (max-width: 768px) and (orientation: portrait) {
           .map-legend {
-            bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+            bottom: calc(16px + env(safe-area-inset-bottom, 0px));
             min-width: 240px;
             padding: 10px 14px;
           }
