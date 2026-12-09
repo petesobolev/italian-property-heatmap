@@ -563,6 +563,15 @@ export default function MethodologyPage() {
           }
 
           .nav__links {
+            gap: 4px;
+          }
+
+          .nav__link {
+            padding: 6px 10px;
+            font-size: 0.75rem;
+          }
+
+          .nav__logo-text {
             display: none;
           }
 
