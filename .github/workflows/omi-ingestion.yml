@@ -1,0 +1,129 @@
+name: OMI Data Ingestion
+
+on:
+  schedule:
+    # Run at 3 AM CET on Sundays during release windows
+    # January-February (for H2 data)
+    - cron: '0 2 * 1-2 0'  # 2 AM UTC = 3 AM CET
+    # July-August (for H1 data)
+    - cron: '0 2 * 7-8 0'
+  workflow_dispatch:  # Allow manual trigger
+    inputs:
+      semester:
+        description: 'Semester to ingest (e.g., 20262 for 2026H2)'
+        required: false
+        type: string
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360  # 6 hour max
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine target semester
+        id: semester
+        run: |
+          if [ -n "${{ inputs.semester }}" ]; then
+            # Manual trigger with specified semester
+            SEMESTER="${{ inputs.semester }}"
+          else
+            # Auto-detect based on current month
+            MONTH=$(date +%m)
+            YEAR=$(date +%Y)
+            if [ "$MONTH" -ge 1 ] && [ "$MONTH" -le 6 ]; then
+              # Jan-Jun: try previous year H2
+              SEMESTER="$((YEAR-1))2"
+            else
+              # Jul-Dec: try current year H1
+              SEMESTER="${YEAR}1"
+            fi
+          fi
+          echo "semester=$SEMESTER" >> $GITHUB_OUTPUT
+          echo "Target semester: $SEMESTER"
+
+      - name: Send start notification
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_SERVER }}
+          server_port: ${{ secrets.SMTP_PORT }}
+          username: ${{ secrets.SMTP_USERNAME }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          subject: "🚀 OMI Ingestion Started - ${{ steps.semester.outputs.semester }}"
+          to: ${{ secrets.NOTIFICATION_EMAIL }}
+          from: ${{ secrets.SMTP_FROM }}
+          body: |
+            OMI data ingestion has started.
+
+            Details:
+            - Target semester: ${{ steps.semester.outputs.semester }}
+            - Triggered by: ${{ github.event_name }}
+            - Run ID: ${{ github.run_id }}
+            - Started at: ${{ github.event.repository.updated_at }}
+
+            View the workflow run:
+            https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install psycopg2-binary python-dotenv requests beautifulsoup4 lxml
+
+      - name: Run ingestion
+        id: ingestion
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USER: ${{ secrets.DB_USER }}
+        run: |
+          cd ingestion/omi
+          python load_omi_values.py \
+            --semesters ${{ steps.semester.outputs.semester }} \
+            --skip-loaded \
+            --skip-geometries \
+            --municipality-timeout 300 \
+            2>&1 | tee ingestion.log
+
+          # Capture summary for notification
+          LOADED=$(grep -oP 'Rows loaded: \K\d+' ingestion.log || echo "0")
+          REJECTED=$(grep -oP 'Rows rejected: \K\d+' ingestion.log || echo "0")
+          echo "loaded=$LOADED" >> $GITHUB_OUTPUT
+          echo "rejected=$REJECTED" >> $GITHUB_OUTPUT
+
+      - name: Send completion notification
+        if: always()
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_SERVER }}
+          server_port: ${{ secrets.SMTP_PORT }}
+          username: ${{ secrets.SMTP_USERNAME }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          subject: "${{ job.status == 'success' && '✅' || '❌' }} OMI Ingestion ${{ job.status }} - ${{ steps.semester.outputs.semester }}"
+          to: ${{ secrets.NOTIFICATION_EMAIL }}
+          from: ${{ secrets.SMTP_FROM }}
+          body: |
+            OMI data ingestion has completed.
+
+            Status: ${{ job.status }}
+            Target semester: ${{ steps.semester.outputs.semester }}
+            Rows loaded: ${{ steps.ingestion.outputs.loaded || 'N/A' }}
+            Rows rejected: ${{ steps.ingestion.outputs.rejected || 'N/A' }}
+
+            View the full log:
+            https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: Upload log artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ingestion-log-${{ steps.semester.outputs.semester }}
+          path: ingestion/omi/ingestion.log
+          retention-days: 30
