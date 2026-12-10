@@ -6,7 +6,8 @@ export async function GET(request: Request) {
 
   const regionCode = searchParams.get("region");
   const provinceCode = searchParams.get("province");
-  const simplified = searchParams.get("simplified") !== "false"; // Default to simplified
+  // Default to full geometry - simplified geometry has boundary alignment issues
+  const simplified = searchParams.get("simplified") === "true";
 
   const supabase = createSupabaseServerClient();
   const geomColumn = simplified ? "geom_simplified" : "geom";
@@ -30,5 +31,10 @@ export async function GET(request: Request) {
   }
 
   // The RPC returns the GeoJSON directly
-  return NextResponse.json(geoData);
+  // Cache for 1 hour - municipality boundaries rarely change
+  return NextResponse.json(geoData, {
+    headers: {
+      "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
+    },
+  });
 }

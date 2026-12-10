@@ -1466,6 +1466,80 @@ class DatabaseLoader:
             logger.error(f"Failed to calculate zone change metrics: {e}")
             raise
 
+    def backfill_municipality_from_zones(self, period_id: str = None):
+        """
+        Aggregate zone-level data to municipality-level for any missing combinations.
+        This is a repair function that can fill in municipality data when zone data exists
+        but municipality aggregation was missed (e.g., due to errors during ingestion).
+
+        Args:
+            period_id: Optional specific period to backfill (e.g., '2026H1').
+                      If None, backfills all periods.
+        """
+        self._ensure_connection()
+
+        logger.info(f"Backfilling municipality data from zones{f' for {period_id}' if period_id else ''}...")
+
+        try:
+            # Build the period filter
+            period_filter = "AND v.period_id = %s" if period_id else ""
+            params = (period_id,) if period_id else ()
+
+            self.cursor.execute(f"""
+                INSERT INTO mart.municipality_values_semester (
+                    municipality_id,
+                    period_id,
+                    property_segment,
+                    value_min_eur_sqm,
+                    value_max_eur_sqm,
+                    value_mid_eur_sqm,
+                    rent_min_eur_sqm_month,
+                    rent_max_eur_sqm_month,
+                    rent_mid_eur_sqm_month,
+                    zones_with_data,
+                    updated_at
+                )
+                SELECT
+                    SUBSTRING(z.omi_zone_id FROM 1 FOR 6) AS municipality_id,
+                    v.period_id,
+                    v.property_segment,
+                    MIN(v.value_min_eur_sqm) AS value_min_eur_sqm,
+                    MAX(v.value_max_eur_sqm) AS value_max_eur_sqm,
+                    AVG(v.value_mid_eur_sqm) AS value_mid_eur_sqm,
+                    MIN(v.rent_min_eur_sqm_month) AS rent_min_eur_sqm_month,
+                    MAX(v.rent_max_eur_sqm_month) AS rent_max_eur_sqm_month,
+                    AVG(v.rent_mid_eur_sqm_month) AS rent_mid_eur_sqm_month,
+                    COUNT(*) AS zones_with_data,
+                    NOW() AS updated_at
+                FROM mart.omi_zone_values_semester v
+                JOIN core.omi_zones z ON v.omi_zone_id = z.omi_zone_id
+                WHERE v.value_mid_eur_sqm IS NOT NULL
+                    {period_filter}
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM mart.municipality_values_semester m
+                        WHERE m.municipality_id = SUBSTRING(z.omi_zone_id FROM 1 FOR 6)
+                          AND m.period_id = v.period_id
+                          AND m.property_segment = v.property_segment
+                    )
+                GROUP BY SUBSTRING(z.omi_zone_id FROM 1 FOR 6), v.period_id, v.property_segment
+            """, params)
+
+            backfilled = self.cursor.rowcount
+            self.conn.commit()
+
+            if backfilled > 0:
+                logger.info(f"  Backfilled {backfilled} municipality-period-segment combinations from zone data")
+            else:
+                logger.info("  No missing municipality data to backfill")
+
+            return backfilled
+
+        except Exception as e:
+            self.conn.rollback()
+            logger.error(f"Failed to backfill municipality data: {e}")
+            raise
+
 
 def load_env_variables() -> dict:
     """Load database connection parameters from environment."""
@@ -1935,6 +2009,16 @@ def run_ingestion(
             for comune, istat in timed_out_municipalities:
                 logger.warning(f"  - {comune.name} ({istat}) - may need manual retry with longer timeout")
 
+        # Backfill any missing municipality data from zone data
+        # This catches cases where municipality aggregation failed but zone aggregation succeeded
+        if not skip_values:
+            try:
+                backfilled = db_loader.backfill_municipality_from_zones()
+                if backfilled > 0:
+                    logger.info(f"  Backfilled {backfilled} missing municipality entries from zone data")
+            except Exception as e:
+                logger.warning(f"Municipality backfill failed (non-fatal): {e}")
+
         # Complete ingestion run
         db_loader.complete_ingestion_run(
             rows_loaded=total_loaded,
@@ -2042,6 +2126,12 @@ def main():
     )
 
     parser.add_argument(
+        '--backfill-municipality-data',
+        action='store_true',
+        help='Backfill municipality data from zone data for any missing combinations'
+    )
+
+    parser.add_argument(
         '--zone-types',
         nargs='+',
         help='Filter to specific zone types (e.g., B C D E R). Useful for processing large municipalities in batches.'
@@ -2060,6 +2150,17 @@ def main():
             try:
                 db_loader.calculate_zone_change_metrics()
                 logger.info("Zone change metrics calculation complete!")
+            finally:
+                db_loader.close()
+            sys.exit(0)
+
+        # Handle backfill separately
+        if args.backfill_municipality_data:
+            db_params = load_env_variables()
+            db_loader = DatabaseLoader(db_params)
+            try:
+                db_loader.backfill_municipality_from_zones()
+                logger.info("Municipality backfill complete!")
             finally:
                 db_loader.close()
             sys.exit(0)
