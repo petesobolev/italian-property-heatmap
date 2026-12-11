@@ -212,21 +212,23 @@ export async function GET(request: Request) {
       });
     }
 
-    // Call the optimized RPC function with pagination (Supabase limits to 1000 rows)
+    // Call the optimized RPC function with pagination to work around Supabase's 1000 row limit
+    // We need to paginate because PostgREST limits RPC results to 1000 rows by default
     const allMetricData: { municipality_id: string; metric_value: number; semesters_with_data: number }[] = [];
     const batchSize = 1000;
     let offset = 0;
-    let hasMore = true;
 
-    while (hasMore) {
+    // Fetch all batches until we get fewer than batchSize rows
+    while (true) {
       const { data: batch, error: batchError } = await supabase
         .schema("mart")
         .rpc("get_layer_metric_values", {
           p_metric: metric,
           p_segment: segment,
           p_semesters_to_average: semestersToAverage,
-        })
-        .range(offset, offset + batchSize - 1);
+          p_limit: batchSize,
+          p_offset: offset,
+        });
 
       if (batchError) {
         return NextResponse.json(
@@ -243,13 +245,47 @@ export async function GET(request: Request) {
         );
       }
 
-      if (batch && batch.length > 0) {
-        allMetricData.push(...batch);
-        offset += batchSize;
-        hasMore = batch.length === batchSize;
-      } else {
-        hasMore = false;
+      if (!batch || batch.length === 0) {
+        break;
       }
+
+      allMetricData.push(...batch);
+      offset += batch.length;
+
+      // If we got fewer than batchSize, we've reached the end
+      if (batch.length < batchSize) {
+        break;
+      }
+    }
+
+    const metricError = null; // No overall error
+
+    if (metricError) {
+      return NextResponse.json(
+        {
+          metric,
+          horizonMonths,
+          segment,
+          semestersToAverage,
+          asOf: new Date().toISOString(),
+          error: metricError.message,
+          features: [],
+        },
+        { status: 500 }
+      );
+    }
+
+    if (!allMetricData || allMetricData.length === 0) {
+      return NextResponse.json({
+        metric,
+        horizonMonths,
+        segment,
+        semestersToAverage,
+        availablePeriodsCount,
+        asOf: new Date().toISOString(),
+        features: [],
+        note: "No data returned from RPC",
+      });
     }
 
     const features = allMetricData.map((r) => ({

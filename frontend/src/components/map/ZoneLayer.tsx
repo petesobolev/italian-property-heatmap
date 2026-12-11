@@ -22,6 +22,7 @@ interface ZoneLayerProps {
   metric?: MetricType;
   valueChangePeriod?: number;
   onZoneClick?: (municipalityId: string) => void;
+  globalValueDomain?: { min: number; max: number };
 }
 
 // Minimum zoom level to show zones
@@ -130,7 +131,7 @@ function createLabelIcon(zoneCode: string, zoneName: string | null): L.DivIcon {
   });
 }
 
-export function ZoneLayer({ municipalityId, visible, metric = "value_mid_eur_sqm", valueChangePeriod, onZoneClick }: ZoneLayerProps) {
+export function ZoneLayer({ municipalityId, visible, metric = "value_mid_eur_sqm", valueChangePeriod, onZoneClick, globalValueDomain }: ZoneLayerProps) {
   const map = useMap();
   const [zones, setZones] = useState<FeatureCollection | null>(null);
   const [loading, setLoading] = useState(false);
@@ -241,6 +242,7 @@ export function ZoneLayer({ municipalityId, visible, metric = "value_mid_eur_sqm
   }, [municipalityId, metric, valueChangePeriod]);
 
   // Color function for zones - uses metric-specific color scale
+  // Uses globalValueDomain when provided to match main map's color scale
   const colorFor = useCallback(
     (feature: Feature | undefined) => {
       const props = feature?.properties as ZoneProperties | undefined;
@@ -258,8 +260,10 @@ export function ZoneLayer({ municipalityId, visible, metric = "value_mid_eur_sqm
         return NO_DATA_COLOR;
       }
 
-      // Interpolate using the metric-specific color scale
-      const { min, max } = valueDomain;
+      // Use fixed range if defined, otherwise use global domain (from main map) or fall back to local
+      const fixedRange = FIXED_RANGES[metric];
+      const domain = fixedRange ?? globalValueDomain ?? valueDomain;
+      const { min, max } = domain;
       if (max <= min) {
         return NO_DATA_COLOR;
       }
@@ -279,7 +283,7 @@ export function ZoneLayer({ municipalityId, visible, metric = "value_mid_eur_sqm
 
       return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.75)`;
     },
-    [valueDomain, metric]
+    [valueDomain, metric, globalValueDomain]
   );
 
   // Style function for zones
@@ -447,7 +451,7 @@ export function ZoneLayer({ municipalityId, visible, metric = "value_mid_eur_sqm
     <>
       <GeoJSON
         ref={geoJsonRef}
-        key={`zones-${municipalityId}-${metric}-${valueDomain.min}-${valueDomain.max}-${valueSource ?? 'default'}`}
+        key={`zones-${municipalityId}-${metric}-${globalValueDomain?.min ?? valueDomain.min}-${globalValueDomain?.max ?? valueDomain.max}-${valueSource ?? 'default'}`}
         data={zones}
         style={style}
         onEachFeature={onEachFeature}

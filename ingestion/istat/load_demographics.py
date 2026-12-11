@@ -8,6 +8,7 @@ into the Supabase database for all Italian municipalities.
 Data Sources:
 - ISTAT Demo: https://demo.istat.it/ (Demografia in cifre)
 - ISTAT Dati: https://dati.istat.it/ (Open data API)
+- ISTAT STRARES: https://demo.istat.it/data/strares/ (Foreign residents data)
 - Direct CSV downloads from ISTAT open data portal
 
 Target Tables:
@@ -18,6 +19,9 @@ Usage:
     python load_demographics.py --years 2020-2024
     python load_demographics.py --year 2023
     python load_demographics.py --file /path/to/data.csv --year 2023
+
+    # Update only foreign_ratio from STRARES data
+    python load_demographics.py --year 2025 --foreign-only
 
 Environment Variables (from frontend/.env.local):
     NEXT_PUBLIC_SUPABASE_URL - Supabase project URL
@@ -154,6 +158,9 @@ COLUMN_MAPPINGS = {
     "65 e oltre": "pop_65_plus",
     "65+": "pop_65_plus",
     "ETA1": "age_group",
+    "Età": "age_group",
+    "Eta": "age_group",
+    "Age": "age_group",
     "Classe di eta'": "age_group",
     "Classe di età": "age_group",
 
@@ -405,6 +412,127 @@ class ISTATDemographicsLoader:
 
         return None
 
+    def _try_strares(self, year: int) -> Optional[pd.DataFrame]:
+        """Download foreign residents data from ISTAT STRARES.
+
+        Returns DataFrame with municipality_code and foreign_population columns.
+        """
+        # Try multiple URL patterns as ISTAT occasionally changes their structure
+        urls = [
+            f"https://demo.istat.it/data/strares/STRARES_{year}_IT.zip",
+            f"https://demo.istat.it/str{year}/dati/strares.zip",
+            f"https://demo.istat.it/data/strares/strares{year}.zip",
+        ]
+
+        for url in urls:
+            logger.info(f"Trying STRARES source: {url}")
+
+            try:
+                response = self.session.get(url, timeout=60)
+                if response.status_code == 200:
+                    df = self._extract_and_parse_strares_zip(response.content, year)
+                    if df is not None and len(df) > 0:
+                        logger.info(f"Successfully downloaded STRARES data: {len(df)} records")
+                        return df
+                else:
+                    logger.debug(f"STRARES download failed: HTTP {response.status_code}")
+            except Exception as e:
+                logger.debug(f"STRARES download error: {e}")
+
+        return None
+
+    def _extract_and_parse_strares_zip(self, content: bytes, year: int) -> Optional[pd.DataFrame]:
+        """Extract and parse CSV files from ISTAT STRARES zip archive."""
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as zf:
+                csv_files = [f for f in zf.namelist() if f.endswith('.csv')]
+
+                if not csv_files:
+                    logger.debug("No CSV files found in STRARES zip archive")
+                    return None
+
+                for csv_file in csv_files:
+                    logger.debug(f"Parsing STRARES file: {csv_file}")
+                    with zf.open(csv_file) as f:
+                        # Try different encodings
+                        for encoding in ['utf-8', 'latin-1', 'cp1252']:
+                            try:
+                                f.seek(0)
+                                content_str = f.read().decode(encoding)
+                                # Try different delimiters
+                                for delimiter in [';', ',', '\t']:
+                                    try:
+                                        df = pd.read_csv(
+                                            io.StringIO(content_str),
+                                            delimiter=delimiter,
+                                            dtype=str,
+                                            na_values=['n.d.', '..', '-', '']
+                                        )
+                                        if len(df.columns) > 2:
+                                            # Normalize to standard columns
+                                            df = self._normalize_strares_columns(df, year)
+                                            if df is not None and 'foreign_population' in df.columns:
+                                                return df
+                                    except:
+                                        continue
+                            except:
+                                continue
+
+        except Exception as e:
+            logger.debug(f"Error extracting STRARES zip: {e}")
+
+        return None
+
+    def _normalize_strares_columns(self, df: pd.DataFrame, year: int) -> Optional[pd.DataFrame]:
+        """Normalize STRARES column names to standard format."""
+        # Column mappings specific to STRARES data
+        strares_mappings = {
+            # Municipality identifiers
+            'ITTER107': 'municipality_code',
+            'Codice comune': 'municipality_code',
+            'COD_COMUNE': 'municipality_code',
+            'PROCOM': 'municipality_code',
+            'PRO_COM': 'municipality_code',
+            'PRO_COM_T': 'municipality_code',
+            'Codice Istat Comune': 'municipality_code',
+            'codice_istat': 'municipality_code',
+            'Codice ISTAT del comune': 'municipality_code',
+            # Foreign population totals
+            'Totale': 'foreign_population',
+            'Totale stranieri': 'foreign_population',
+            'Value': 'foreign_population',
+            'Stranieri': 'foreign_population',
+            'Popolazione straniera': 'foreign_population',
+            'Stranieri residenti': 'foreign_population',
+            'TOTALE': 'foreign_population',
+        }
+
+        rename_map = {}
+        for col in df.columns:
+            col_clean = col.strip()
+            if col_clean in strares_mappings:
+                rename_map[col] = strares_mappings[col_clean]
+
+        df = df.rename(columns=rename_map)
+
+        # Handle male+female totals if no total column
+        if 'foreign_population' not in df.columns:
+            male_cols = [c for c in df.columns if 'maschi' in c.lower() or 'stranieri maschi' in c.lower()]
+            female_cols = [c for c in df.columns if 'femmine' in c.lower() or 'stranieri femmine' in c.lower()]
+            if male_cols and female_cols:
+                df['foreign_population'] = (
+                    pd.to_numeric(df[male_cols[0]], errors='coerce').fillna(0) +
+                    pd.to_numeric(df[female_cols[0]], errors='coerce').fillna(0)
+                ).astype(int).astype(str)
+
+        if 'municipality_code' not in df.columns or 'foreign_population' not in df.columns:
+            logger.debug(f"STRARES columns not recognized: {list(df.columns)}")
+            return None
+
+        df['year'] = year
+        logger.debug(f"Normalized STRARES columns: {list(df.columns)}")
+        return df
+
     def _extract_and_parse_zip(self, content: bytes, year: int) -> Optional[pd.DataFrame]:
         """Extract and parse CSV files from ISTAT zip archive."""
         try:
@@ -534,19 +662,26 @@ class ISTATDemographicsLoader:
         if suffix == '.csv':
             for encoding in ['utf-8', 'latin-1', 'cp1252', 'iso-8859-1']:
                 for delimiter in [';', ',', '\t']:
-                    try:
-                        df = pd.read_csv(
-                            file_path,
-                            encoding=encoding,
-                            delimiter=delimiter,
-                            dtype=str,
-                            na_values=['n.d.', '..', '-', '']
-                        )
-                        if len(df.columns) > 2:
-                            logger.info(f"Loaded CSV: encoding={encoding}, delimiter='{delimiter}'")
-                            return self._normalize_columns(df, year)
-                    except:
-                        continue
+                    # Try with and without skipping title row
+                    for skiprows in [0, 1]:
+                        try:
+                            df = pd.read_csv(
+                                file_path,
+                                encoding=encoding,
+                                delimiter=delimiter,
+                                dtype=str,
+                                skiprows=skiprows,
+                                na_values=['n.d.', '..', '-', '']
+                            )
+                            # Check if we got valid columns (not a title row as headers)
+                            if len(df.columns) > 2:
+                                # Verify first column looks like a code or name, not a title
+                                first_col = df.columns[0].strip().lower()
+                                if any(x in first_col for x in ['codice', 'comune', 'itter', 'cod_', 'procom', 'territorio']):
+                                    logger.info(f"Loaded CSV: encoding={encoding}, delimiter='{delimiter}', skiprows={skiprows}")
+                                    return self._normalize_columns(df, year)
+                        except:
+                            continue
             raise ValueError(f"Could not parse CSV file: {file_path}")
 
         elif suffix in ['.xlsx', '.xls']:
@@ -661,10 +796,24 @@ class ISTATDemographicsLoader:
             total_pop = 0
 
             for _, row in group.iterrows():
-                age_group = str(row.get('age_group', '')).lower()
+                age_group = str(row.get('age_group', '')).lower().strip()
                 pop = self._parse_int(row.get('total_population')) or 0
 
-                # Map age groups to our categories
+                # Try to parse as numeric age first (for single-year age data like 0, 1, 2, ... 100)
+                try:
+                    age_num = int(age_group.replace('+', ''))
+                    if age_num <= 14:
+                        pop_0_14 += pop
+                    elif age_num <= 64:
+                        pop_15_64 += pop
+                    else:  # 65+
+                        pop_65_plus += pop
+                    total_pop += pop
+                    continue
+                except ValueError:
+                    pass
+
+                # Fall back to string matching for age ranges
                 if any(x in age_group for x in ['0-14', '0-4', '5-9', '10-14']):
                     pop_0_14 += pop
                 elif any(x in age_group for x in ['15-64', '15-19', '20-24', '25-29', '30-34',
@@ -743,6 +892,246 @@ class ISTATDemographicsLoader:
             return round(float(val), 4)
         except (ValueError, TypeError):
             return None
+
+    def transform_foreign_only(self, df: pd.DataFrame, year: int) -> List[Dict[str, Any]]:
+        """Transform STRARES/STRASA data into records with only foreign_population.
+
+        Handles both pre-aggregated data and age-grouped data that needs summing.
+        Returns records with municipality_id, reference_year, and foreign_population.
+        The foreign_ratio will be calculated during update using existing total_population.
+        """
+        logger.info(f"Transforming {len(df)} STRASA rows for year {year}")
+
+        # Check if this is age-grouped data (has Età/age column)
+        age_cols = [c for c in df.columns if c.lower() in ['età', 'eta', 'age', 'age_group']]
+
+        if age_cols or ('Maschi' in df.columns and 'Femmine' in df.columns and 'foreign_population' not in df.columns):
+            # Age-grouped format: need to aggregate by municipality
+            logger.info("Detected age-grouped STRASA format, aggregating by municipality...")
+            return self._transform_foreign_age_grouped(df, year)
+        else:
+            # Pre-aggregated format
+            return self._transform_foreign_direct(df, year)
+
+    def _transform_foreign_direct(self, df: pd.DataFrame, year: int) -> List[Dict[str, Any]]:
+        """Transform pre-aggregated foreign population data."""
+        records = []
+
+        for _, row in df.iterrows():
+            municipality_id = self._build_municipality_id(row)
+            if not municipality_id:
+                continue
+
+            foreign_pop = self._parse_int(row.get('foreign_population'))
+            if foreign_pop is None:
+                continue
+
+            records.append({
+                'municipality_id': municipality_id,
+                'reference_year': year,
+                'foreign_population': foreign_pop,
+            })
+
+        logger.info(f"Transformed into {len(records)} foreign population records")
+        return records
+
+    def _transform_foreign_age_grouped(self, df: pd.DataFrame, year: int) -> List[Dict[str, Any]]:
+        """Transform age-grouped STRASA data by summing all ages per municipality."""
+        records = []
+
+        # Normalize column names for grouping
+        df = df.copy()
+
+        # Find municipality code column
+        code_col = None
+        for col in df.columns:
+            if col.strip().lower() in ['codice comune', 'cod_comune', 'procom', 'municipality_code', 'itter107']:
+                code_col = col
+                break
+
+        if not code_col:
+            logger.error(f"Could not find municipality code column in: {list(df.columns)}")
+            return records
+
+        # Find male/female columns (check both original and normalized names)
+        male_col = None
+        female_col = None
+        for col in df.columns:
+            col_lower = col.strip().lower()
+            if col_lower in ['maschi', 'm', 'males', 'male_population']:
+                male_col = col
+            elif col_lower in ['femmine', 'f', 'females', 'female_population']:
+                female_col = col
+
+        if not male_col or not female_col:
+            logger.error(f"Could not find male/female columns in: {list(df.columns)}")
+            return records
+
+        logger.info(f"Aggregating: code={code_col}, male={male_col}, female={female_col}")
+
+        # Convert to numeric
+        df[male_col] = pd.to_numeric(df[male_col], errors='coerce').fillna(0)
+        df[female_col] = pd.to_numeric(df[female_col], errors='coerce').fillna(0)
+
+        # Group by municipality and sum
+        grouped = df.groupby(code_col).agg({
+            male_col: 'sum',
+            female_col: 'sum'
+        }).reset_index()
+
+        for _, row in grouped.iterrows():
+            municipality_id = self._normalize_municipality_id(row[code_col])
+            if not municipality_id:
+                continue
+
+            foreign_pop = int(row[male_col] + row[female_col])
+            if foreign_pop <= 0:
+                continue
+
+            records.append({
+                'municipality_id': municipality_id,
+                'reference_year': year,
+                'foreign_population': foreign_pop,
+            })
+
+        logger.info(f"Aggregated into {len(records)} municipality foreign population records")
+        return records
+
+    def update_foreign_ratio(self, records: List[Dict[str, Any]]) -> Tuple[int, int]:
+        """Update only foreign_ratio in existing demographics records.
+
+        Calculates foreign_ratio = foreign_population / total_population
+        for each municipality using the existing total_population in the database.
+
+        Returns:
+            Tuple of (rows_updated, rows_skipped)
+        """
+        if not records:
+            logger.warning("No foreign population records to update")
+            return 0, 0
+
+        logger.info(f"Updating foreign_ratio for {len(records)} municipalities")
+
+        rows_updated = 0
+        rows_skipped = 0
+
+        if self.use_supabase_rest:
+            rows_updated, rows_skipped = self._update_foreign_ratio_rest(records)
+        else:
+            rows_updated, rows_skipped = self._update_foreign_ratio_postgres(records)
+
+        logger.info(f"Foreign ratio update complete: {rows_updated} updated, {rows_skipped} skipped")
+        return rows_updated, rows_skipped
+
+    def _update_foreign_ratio_rest(self, records: List[Dict[str, Any]]) -> Tuple[int, int]:
+        """Update foreign_ratio using Supabase REST API."""
+        rows_updated = 0
+        rows_skipped = 0
+
+        # Get existing demographics data to calculate ratios
+        year = records[0]['reference_year'] if records else None
+        if not year:
+            return 0, 0
+
+        # Fetch all existing records for this year to get total_population
+        # Use pagination to get all records (Supabase defaults to 1000 limit)
+        try:
+            existing_pop = {}
+            page_size = 1000
+            offset = 0
+
+            while True:
+                result = self.supabase.schema("mart").table("municipality_demographics_year").select(
+                    "municipality_id, total_population"
+                ).eq("reference_year", year).range(offset, offset + page_size - 1).execute()
+
+                if not result.data:
+                    break
+
+                for r in result.data:
+                    if r.get('total_population'):
+                        existing_pop[r['municipality_id']] = r['total_population']
+
+                if len(result.data) < page_size:
+                    break
+
+                offset += page_size
+
+            logger.info(f"Found {len(existing_pop)} existing records with population data for {year}")
+        except Exception as e:
+            logger.error(f"Error fetching existing demographics: {e}")
+            return 0, 0
+
+        # Build updates with calculated foreign_ratio
+        batch_size = 100
+        for i in range(0, len(records), batch_size):
+            batch = records[i:i + batch_size]
+
+            for record in batch:
+                municipality_id = record['municipality_id']
+                foreign_pop = record['foreign_population']
+                total_pop = existing_pop.get(municipality_id)
+
+                if total_pop and total_pop > 0:
+                    foreign_ratio = round(foreign_pop / total_pop, 4)
+
+                    try:
+                        self.supabase.schema("mart").table("municipality_demographics_year").update({
+                            'foreign_ratio': foreign_ratio,
+                            'updated_at': datetime.utcnow().isoformat()
+                        }).eq("municipality_id", municipality_id).eq(
+                            "reference_year", record['reference_year']
+                        ).execute()
+
+                        rows_updated += 1
+                    except Exception as e:
+                        logger.debug(f"Error updating {municipality_id}: {e}")
+                        rows_skipped += 1
+                else:
+                    # No existing population data - skip
+                    rows_skipped += 1
+
+            if (i + batch_size) % 500 == 0:
+                logger.info(f"Progress: {i + batch_size} / {len(records)} records")
+
+        return rows_updated, rows_skipped
+
+    def _update_foreign_ratio_postgres(self, records: List[Dict[str, Any]]) -> Tuple[int, int]:
+        """Update foreign_ratio using direct PostgreSQL connection."""
+        rows_updated = 0
+        rows_skipped = 0
+
+        for record in records:
+            try:
+                # Update foreign_ratio by calculating from total_population in same row
+                self.pg_cursor.execute("""
+                    UPDATE mart.municipality_demographics_year
+                    SET foreign_ratio = CASE
+                            WHEN total_population > 0
+                            THEN ROUND(%(foreign_population)s::numeric / total_population, 4)
+                            ELSE NULL
+                        END,
+                        updated_at = NOW()
+                    WHERE municipality_id = %(municipality_id)s
+                      AND reference_year = %(reference_year)s
+                      AND total_population IS NOT NULL
+                """, record)
+
+                if self.pg_cursor.rowcount > 0:
+                    rows_updated += 1
+                else:
+                    rows_skipped += 1
+
+                if rows_updated % 1000 == 0:
+                    self.pg_conn.commit()
+                    logger.info(f"Progress: {rows_updated} records updated")
+
+            except Exception as e:
+                logger.warning(f"Error updating foreign_ratio for {record.get('municipality_id')}: {e}")
+                rows_skipped += 1
+
+        self.pg_conn.commit()
+        return rows_updated, rows_skipped
 
     def upsert_demographics(self, records: List[Dict[str, Any]]) -> Tuple[int, int]:
         """Upsert demographic records to mart.municipality_demographics_year.
@@ -969,6 +1358,12 @@ Examples:
 
     # Use direct PostgreSQL connection instead of REST API
     python load_demographics.py --year 2023 --direct-postgres
+
+    # Update only foreign_ratio from STRARES data (downloads from ISTAT)
+    python load_demographics.py --year 2025 --foreign-only
+
+    # Update foreign_ratio from a local STRARES file
+    python load_demographics.py --file /path/to/strares.csv --year 2025 --foreign-only
 """
     )
 
@@ -1007,6 +1402,11 @@ Examples:
         action='store_true',
         help='Enable verbose logging'
     )
+    parser.add_argument(
+        '--foreign-only',
+        action='store_true',
+        help='Only update foreign_ratio from STRARES data (preserves other fields)'
+    )
 
     args = parser.parse_args()
 
@@ -1041,37 +1441,68 @@ Examples:
             logger.info(f"Processing year {year}")
             logger.info('='*60)
 
-            # Get data
-            if args.file:
-                df = loader.load_from_file(Path(args.file), year)
+            # Foreign-only mode: only update foreign_ratio from STRARES data
+            if args.foreign_only:
+                # Get STRARES data
+                if args.file:
+                    df = loader.load_from_file(Path(args.file), year)
+                else:
+                    df = loader._try_strares(year)
+
+                if df is None or len(df) == 0:
+                    logger.warning(f"No STRARES data available for year {year}")
+                    logger.info("Try downloading manually from https://demo.istat.it/app/?i=STR&l=it")
+                    continue
+
+                logger.info(f"Loaded {len(df)} STRARES records")
+
+                # Transform for foreign-only update
+                records = loader.transform_foreign_only(df, year)
+
+                if args.dry_run:
+                    logger.info(f"[DRY RUN] Would update foreign_ratio for {len(records)} municipalities")
+                    for record in records[:3]:
+                        logger.info(f"  Sample: {record}")
+                    continue
+
+                # Update foreign_ratio only
+                updated, skipped = loader.update_foreign_ratio(records)
+                total_loaded += updated
+                total_rejected += skipped
+
             else:
-                df = loader.download_istat_data(year)
+                # Full demographics load (existing behavior)
+                # Get data
+                if args.file:
+                    df = loader.load_from_file(Path(args.file), year)
+                else:
+                    df = loader.download_istat_data(year)
 
-            if df is None or len(df) == 0:
-                logger.warning(f"No data available for year {year}")
-                continue
+                if df is None or len(df) == 0:
+                    logger.warning(f"No data available for year {year}")
+                    continue
 
-            logger.info(f"Loaded {len(df)} raw records")
+                logger.info(f"Loaded {len(df)} raw records")
 
-            # Transform
-            records = loader.transform_demographics(df, year)
+                # Transform
+                records = loader.transform_demographics(df, year)
 
-            if args.dry_run:
-                logger.info(f"[DRY RUN] Would upsert {len(records)} records for {year}")
-                # Show sample records
-                for record in records[:3]:
-                    logger.info(f"  Sample: {record}")
-                continue
+                if args.dry_run:
+                    logger.info(f"[DRY RUN] Would upsert {len(records)} records for {year}")
+                    # Show sample records
+                    for record in records[:3]:
+                        logger.info(f"  Sample: {record}")
+                    continue
 
-            # Upsert
-            loaded, rejected = loader.upsert_demographics(records)
-            total_loaded += loaded
-            total_rejected += rejected
+                # Upsert
+                loaded, rejected = loader.upsert_demographics(records)
+                total_loaded += loaded
+                total_rejected += rejected
 
-            # Calculate growth rates
-            if not args.skip_growth_rates and year > min(years):
-                growth_count = loader.calculate_growth_rates(year)
-                logger.info(f"Updated {growth_count} growth rate records")
+                # Calculate growth rates
+                if not args.skip_growth_rates and year > min(years):
+                    growth_count = loader.calculate_growth_rates(year)
+                    logger.info(f"Updated {growth_count} growth rate records")
 
         logger.info(f"\n{'='*60}")
         logger.info("INGESTION COMPLETE")

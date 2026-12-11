@@ -15,5 +15,10 @@ export async function GET() {
     });
   }
 
-  return NextResponse.json(data);
+  // Cache for 1 hour - region boundaries rarely change
+  return NextResponse.json(data, {
+    headers: {
+      "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
+    },
+  });
 }

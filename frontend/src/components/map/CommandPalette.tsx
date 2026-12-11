@@ -15,6 +15,8 @@ interface CommandPaletteProps {
   isOpen: boolean;
   onClose: () => void;
   onSelectLocation: (bounds: [[number, number], [number, number]]) => void;
+  onFlyToCoords?: (lat: number, lng: number, zoom: number) => void;
+  onUserLocation?: (lat: number, lng: number) => void;
 }
 
 const TYPE_ICONS: Record<string, string> = {
@@ -29,13 +31,98 @@ const TYPE_LABELS: Record<string, string> = {
   municipality: "Municipality",
 };
 
-export function CommandPalette({ isOpen, onClose, onSelectLocation }: CommandPaletteProps) {
+export function CommandPalette({ isOpen, onClose, onSelectLocation, onFlyToCoords, onUserLocation }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
+  const [isGeolocating, setIsGeolocating] = useState(false);
+  const [geoError, setGeoError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
+
+  // Fly to location helper
+  const flyToLocation = useCallback((latitude: number, longitude: number) => {
+    // Notify parent of user location for marker
+    if (onUserLocation) {
+      onUserLocation(latitude, longitude);
+    }
+
+    if (onFlyToCoords) {
+      onFlyToCoords(latitude, longitude, 12);
+    } else {
+      const delta = 0.05;
+      const bounds: [[number, number], [number, number]] = [
+        [latitude - delta, longitude - delta],
+        [latitude + delta, longitude + delta],
+      ];
+      onSelectLocation(bounds);
+    }
+    onClose();
+  }, [onFlyToCoords, onSelectLocation, onClose, onUserLocation]);
+
+  // IP-based geolocation fallback
+  const tryIpGeolocation = useCallback(async () => {
+    try {
+      const response = await fetch("https://ipapi.co/json/", {
+        signal: AbortSignal.timeout(10000)
+      });
+      if (response.ok) {
+        const data = await response.json();
+        if (data.latitude && data.longitude) {
+          setIsGeolocating(false);
+          flyToLocation(data.latitude, data.longitude);
+          return true;
+        }
+      }
+    } catch {
+      // Ignore errors, will show error message
+    }
+    return false;
+  }, [flyToLocation]);
+
+  // Handle "Use my location" click
+  const handleUseMyLocation = useCallback(async () => {
+    setIsGeolocating(true);
+    setGeoError(null);
+
+    // Try browser geolocation first with a short timeout
+    if (navigator.geolocation) {
+      const browserGeoPromise = new Promise<boolean>((resolve) => {
+        const timeoutId = setTimeout(() => resolve(false), 8000);
+
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            clearTimeout(timeoutId);
+            const { latitude, longitude } = position.coords;
+            setIsGeolocating(false);
+            flyToLocation(latitude, longitude);
+            resolve(true);
+          },
+          () => {
+            clearTimeout(timeoutId);
+            resolve(false);
+          },
+          {
+            enableHighAccuracy: false,
+            timeout: 7000,
+            maximumAge: 300000,
+          }
+        );
+      });
+
+      const browserSuccess = await browserGeoPromise;
+      if (browserSuccess) return;
+    }
+
+    // Fallback to IP-based geolocation
+    const ipSuccess = await tryIpGeolocation();
+    if (ipSuccess) return;
+
+    // Both methods failed
+    setIsGeolocating(false);
+    setGeoError("Unable to get location. Please search manually.");
+  }, [flyToLocation, tryIpGeolocation]);
 
   // Focus input when opened
   useEffect(() => {
@@ -43,6 +130,7 @@ export function CommandPalette({ isOpen, onClose, onSelectLocation }: CommandPal
       setQuery("");
       setResults([]);
       setSelectedIndex(0);
+      setGeoError(null);
       setTimeout(() => inputRef.current?.focus(), 10);
     }
   }, [isOpen]);
@@ -193,6 +281,41 @@ export function CommandPalette({ isOpen, onClose, onSelectLocation }: CommandPal
 
         {query.length < 2 && (
           <div className="command-palette__hint">
+            <button
+              className="command-palette__location-btn"
+              onClick={handleUseMyLocation}
+              disabled={isGeolocating}
+            >
+              {isGeolocating ? (
+                <>
+                  <div className="command-palette__spinner" />
+                  <span>Getting location...</span>
+                </>
+              ) : (
+                <>
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+                  </svg>
+                  <span>Use my location</span>
+                </>
+              )}
+            </button>
+            {geoError && (
+              <p className="command-palette__geo-error">{geoError}</p>
+            )}
+            <div className="command-palette__divider">
+              <span>or search</span>
+            </div>
             <p>Type at least 2 characters to search</p>
             <div className="command-palette__hint-examples">
               <span>Try: <em>Roma</em>, <em>Toscana</em>, <em>Milano</em></span>
@@ -365,6 +488,67 @@ export function CommandPalette({ isOpen, onClose, onSelectLocation }: CommandPal
         .command-palette__hint-examples em {
           color: #c4785c;
           font-style: normal;
+        }
+
+        .command-palette__location-btn {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 10px;
+          width: 100%;
+          padding: 14px 20px;
+          background: linear-gradient(135deg, rgba(196, 120, 92, 0.2) 0%, rgba(196, 120, 92, 0.1) 100%);
+          border: 1px solid rgba(196, 120, 92, 0.3);
+          border-radius: 10px;
+          color: #f0f2f5;
+          font-size: 0.95rem;
+          font-weight: 500;
+          cursor: pointer;
+          transition: all 0.2s ease;
+        }
+
+        .command-palette__location-btn:hover:not(:disabled) {
+          background: linear-gradient(135deg, rgba(196, 120, 92, 0.3) 0%, rgba(196, 120, 92, 0.2) 100%);
+          border-color: rgba(196, 120, 92, 0.5);
+        }
+
+        .command-palette__location-btn:disabled {
+          opacity: 0.7;
+          cursor: not-allowed;
+        }
+
+        .command-palette__location-btn svg {
+          color: #c4785c;
+        }
+
+        .command-palette__geo-error {
+          margin-top: 8px;
+          padding: 8px 12px;
+          background: rgba(220, 38, 38, 0.1);
+          border: 1px solid rgba(220, 38, 38, 0.2);
+          border-radius: 6px;
+          color: #fca5a5;
+          font-size: 0.85rem;
+        }
+
+        .command-palette__divider {
+          display: flex;
+          align-items: center;
+          margin: 20px 0 16px;
+          color: #4a5568;
+          font-size: 0.8rem;
+        }
+
+        .command-palette__divider::before,
+        .command-palette__divider::after {
+          content: "";
+          flex: 1;
+          height: 1px;
+          background: rgba(255, 255, 255, 0.08);
+        }
+
+        .command-palette__divider span {
+          padding: 0 12px;
         }
       `}</style>
     </div>,
